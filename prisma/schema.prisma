@@ -1,0 +1,243 @@
+// This is your Prisma schema file
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// User and Authentication
+model User {
+  id            String   @id @default(uuid())
+  email         String   @unique
+  name          String
+  passwordHash  String
+  role          String   @default("developer") // admin, developer, operator, viewer
+  isActive      Boolean  @default(true)
+  workspaceId   String
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  lastLoginAt   DateTime?
+
+  workspace     Workspace    @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  workflows     Workflow[]
+  executions    Execution[]
+  credentials   Credential[]
+  auditLogs     AuditLog[]
+  refreshTokens RefreshToken[]
+
+  @@index([email])
+  @@index([workspaceId])
+}
+
+model Workspace {
+  id          String   @id @default(uuid())
+  name        String
+  slug        String   @unique
+  settings    Json     @default("{}")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  users       User[]
+  workflows   Workflow[]
+  credentials Credential[]
+  agents      Agent[]
+
+  @@index([slug])
+}
+
+model RefreshToken {
+  id        String   @id @default(uuid())
+  token     String   @unique
+  userId    String
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([token])
+}
+
+// Workflows
+model Workflow {
+  id          String   @id @default(uuid())
+  name        String
+  description String?
+  version     String   @default("1.0.0")
+  status      String   @default("draft") // draft, active, inactive, archived
+  nodes       Json     // Array of WorkflowNode
+  edges       Json     // Array of WorkflowEdge
+  triggers    Json     @default("[]") // Array of trigger types
+  settings    Json     @default("{}")
+  createdBy   String
+  workspaceId String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  creator    User        @relation(fields: [createdBy], references: [id])
+  workspace  Workspace   @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  executions Execution[]
+
+  @@index([createdBy])
+  @@index([workspaceId])
+  @@index([status])
+}
+
+// Executions
+model Execution {
+  id             String   @id @default(uuid())
+  workflowId     String
+  status         String   @default("pending") // pending, running, success, failed, cancelled, timeout
+  startedAt      DateTime @default(now())
+  completedAt    DateTime?
+  triggeredBy    String
+  triggerType    String   @default("manual")
+  input          Json     @default("{}")
+  output         Json?
+  error          String?
+  nodeExecutions Json     @default("[]") // Array of NodeExecutionResult
+  metadata       Json     @default("{}")
+  duration       Int?     // milliseconds
+
+  workflow Workflow @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+  user     User     @relation(fields: [triggeredBy], references: [id])
+
+  @@index([workflowId])
+  @@index([triggeredBy])
+  @@index([status])
+  @@index([startedAt])
+}
+
+// Credentials
+model Credential {
+  id            String   @id @default(uuid())
+  name          String
+  type          String   // database-postgresql, storage-s3, openai, etc.
+  userId        String
+  workspaceId   String
+  encryptedData String   @db.Text
+  iv            String
+  authTag       String
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  lastUsed      DateTime?
+
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([workspaceId])
+  @@index([type])
+}
+
+// Audit Logs
+model AuditLog {
+  id           String   @id @default(uuid())
+  userId       String
+  action       String   // workflow.create, execution.start, credential.access, etc.
+  resourceType String   // workflow, execution, credential, user
+  resourceId   String?
+  changes      Json?
+  ipAddress    String?
+  userAgent    String?
+  success      Boolean  @default(true)
+  errorMessage String?
+  timestamp    DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([action])
+  @@index([resourceType])
+  @@index([timestamp])
+}
+
+// File Storage
+model File {
+  id          String   @id @default(uuid())
+  filename    String
+  originalName String
+  mimeType    String
+  size        Int
+  path        String
+  bucket      String   @default("workflow-files")
+  metadata    Json     @default("{}")
+  uploadedBy  String
+  createdAt   DateTime @default(now())
+
+  agentDocuments AgentDocument[]
+
+  @@index([uploadedBy])
+  @@index([createdAt])
+}
+
+// AI Agents
+model Agent {
+  id           String   @id @default(uuid())
+  name         String
+  description  String?
+  systemPrompt String   @db.Text
+  model        String   @default("claude-3-sonnet-20240229")
+  temperature  Float    @default(0.7)
+  workspaceId  String
+  createdBy    String
+  isActive     Boolean  @default(true)
+  settings     Json     @default("{}")
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  workspace     Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  documents     AgentDocument[]
+  conversations Conversation[]
+
+  @@index([workspaceId])
+  @@index([createdBy])
+}
+
+model AgentDocument {
+  id          String   @id @default(uuid())
+  agentId     String
+  fileId      String
+  content     String   @db.Text
+  metadata    Json     @default("{}")
+  createdAt   DateTime @default(now())
+
+  agent Agent @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  file  File  @relation(fields: [fileId], references: [id], onDelete: Cascade)
+
+  @@index([agentId])
+  @@index([fileId])
+}
+
+model Conversation {
+  id        String   @id @default(uuid())
+  agentId   String
+  userId    String
+  title     String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  agent    Agent     @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  messages Message[]
+
+  @@index([agentId])
+  @@index([userId])
+}
+
+model Message {
+  id             String   @id @default(uuid())
+  conversationId String
+  role           String   // 'user' or 'assistant'
+  content        String   @db.Text
+  attachments    Json     @default("[]")
+  metadata       Json     @default("{}")
+  createdAt      DateTime @default(now())
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId])
+  @@index([createdAt])
+}

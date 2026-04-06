@@ -1,0 +1,24 @@
+{
+  "name": "@workflow/shared",
+  "version": "0.1.0",
+  "description": "Shared types and utilities for workflow platform",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsc --watch",
+    "clean": "rm -rf dist",
+    "test": "jest"
+  },
+  "dependencies": {
+    "zod": "^3.22.0",
+    "winston": "^3.11.0",
+    "date-fns": "^3.0.0",
+    "uuid": "^9.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.10.0",
+    "@types/uuid": "^9.0.0",
+    "typescript": "^5.2.0"
+  }
+}

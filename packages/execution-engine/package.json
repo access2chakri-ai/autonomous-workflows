@@ -1,0 +1,32 @@
+{
+  "name": "@workflow/execution-engine",
+  "version": "0.1.0",
+  "description": "Workflow execution engine",
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc",
+    "dev": "ts-node-dev --respawn --transpile-only src/index.ts",
+    "start": "node dist/index.js"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^0.82.0",
+    "@prisma/client": "^7.6.0",
+    "@types/pg": "^8.20.0",
+    "@workflow/shared": "file:../shared",
+    "bullmq": "^5.0.0",
+    "csv-parse": "^5.5.0",
+    "dotenv": "^16.3.0",
+    "exceljs": "^4.4.0",
+    "ioredis": "^5.3.0",
+    "mammoth": "^1.6.0",
+    "openai": "^4.20.0",
+    "pdf-parse": "^1.1.1",
+    "pg": "^8.20.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.10.0",
+    "@types/pdf-parse": "^1.1.0",
+    "ts-node-dev": "^2.0.0",
+    "typescript": "^5.2.0"
+  }
+}

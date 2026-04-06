@@ -1,0 +1,70 @@
+version: '3.8'
+
+# Development override for docker-compose.yml
+# Usage: docker-compose -f docker-compose.yml -f docker-compose.dev.yml up
+
+services:
+  # PostgreSQL - same as production
+  postgres:
+    ports:
+      - "5432:5432"
+
+  # Redis - same as production
+  redis:
+    ports:
+      - "6379:6379"
+
+  # MinIO - same as production
+  minio:
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+
+  # API Gateway - Development mode
+  api-gateway:
+    build:
+      context: .
+      dockerfile: packages/api-gateway/Dockerfile
+      target: builder
+    command: npm run dev --workspace=@workflow/api-gateway
+    environment:
+      - NODE_ENV=development
+    volumes:
+      - ./packages/api-gateway/src:/app/packages/api-gateway/src
+      - ./packages/shared/src:/app/packages/shared/src
+      - ./keys:/app/keys:ro
+    ports:
+      - "3000:3000"
+      - "9229:9229"  # Debug port
+
+  # Execution Engine - Development mode
+  execution-engine:
+    build:
+      context: .
+      dockerfile: packages/execution-engine/Dockerfile
+      target: builder
+    command: npm run dev --workspace=@workflow/execution-engine
+    environment:
+      - NODE_ENV=development
+    volumes:
+      - ./packages/execution-engine/src:/app/packages/execution-engine/src
+      - ./packages/shared/src:/app/packages/shared/src
+      - ./exports:/app/exports
+      - ./keys:/app/keys:ro
+    ports:
+      - "9230:9230"  # Debug port
+
+  # Frontend - Development mode with Vite
+  frontend:
+    build:
+      context: .
+      dockerfile: packages/frontend/Dockerfile.dev
+    command: npm run dev --workspace=@workflow/frontend
+    environment:
+      - NODE_ENV=development
+      - VITE_API_URL=http://localhost:3000
+    volumes:
+      - ./packages/frontend/src:/app/packages/frontend/src
+      - ./packages/frontend/public:/app/packages/frontend/public
+    ports:
+      - "5173:5173"
