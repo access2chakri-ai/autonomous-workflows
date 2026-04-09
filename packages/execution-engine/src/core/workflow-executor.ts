@@ -9,14 +9,24 @@ import {
   TimeoutError,
 } from '@workflow/shared';
 import { NodeRegistry } from './node-registry';
+import { ReviewService, ReviewPriority } from '@workflow/api-gateway/src/modules/reviews';
+import { SchemaService, SchemaValidator, ConfidenceScorer } from '@workflow/api-gateway/src/modules/schemas';
 
 const prisma = new PrismaClient();
 
 export class WorkflowExecutor {
   private nodeRegistry: NodeRegistry;
+  private reviewService: ReviewService;
+  private schemaService: SchemaService;
+  private schemaValidator: SchemaValidator;
+  private confidenceScorer: ConfidenceScorer;
 
   constructor(nodeRegistry?: NodeRegistry) {
     this.nodeRegistry = nodeRegistry || new NodeRegistry();
+    this.reviewService = new ReviewService();
+    this.schemaService = new SchemaService();
+    this.schemaValidator = new SchemaValidator();
+    this.confidenceScorer = new ConfidenceScorer();
   }
 
   async execute(executionId: string): Promise<void> {
@@ -83,6 +93,9 @@ export class WorkflowExecutor {
 
         // Store node output for next nodes
         workflowOutput[nodeId] = nodeResult.output;
+
+        // Check if this node requires validation and review routing
+        await this.checkAndRouteToReview(node, nodeResult, execution, workflowOutput);
       }
 
       // Execution successful
@@ -294,5 +307,193 @@ export class WorkflowExecutor {
     }
 
     return mergedInput;
+  }
+
+  /**
+   * Check if node output requires validation and route to review if needed
+   * This implements the validation hook in the BullMQ execution flow
+   * 
+   * @param node - The executed node
+   * @param nodeResult - The result of node execution
+   * @param execution - The execution record
+   * @param workflowOutput - The accumulated workflow output
+   */
+  private async checkAndRouteToReview(
+    node: any,
+    nodeResult: NodeExecutionResult,
+    execution: any,
+    workflowOutput: any
+  ): Promise<void> {
+    // Only check nodes that are configured for validation
+    // This includes AI extraction nodes and nodes with schema validation enabled
+    const nodeType = node.data?.nodeType || node.type;
+    const shouldValidate = 
+      nodeType === 'ai-extraction' || 
+      nodeType === 'schema-validator' ||
+      node.data?.config?.enableValidation === true;
+
+    if (!shouldValidate || !nodeResult.output) {
+      return;
+    }
+
+    try {
+      // Get schema ID from workflow or node configuration
+      const schemaId = execution.workflow.schemaId || node.data?.config?.schemaId;
+      
+      if (!schemaId) {
+        // No schema configured, skip validation
+        return;
+      }
+
+      // Fetch schema directly from SchemaService
+      const schema = await this.schemaService.findOne(schemaId, execution.workflow.workspaceId);
+
+      // Perform validation using SchemaValidator
+      const validationResult = this.schemaValidator.validate(nodeResult.output, schema as any);
+      
+      // Check confidence scores if available
+      let confidenceCheckResult: any = null;
+      if (nodeResult.output.confidenceScores || nodeResult.output._confidence) {
+        const confidenceScores = nodeResult.output.confidenceScores || nodeResult.output._confidence;
+        confidenceCheckResult = this.confidenceScorer.checkThresholds(confidenceScores, schema as any);
+      }
+
+      // Determine if review is required
+      const validationFailed = !validationResult.valid;
+      const confidenceLow = confidenceCheckResult && !confidenceCheckResult.passed;
+      const requiresReview = validationFailed || confidenceLow;
+
+      if (requiresReview) {
+        logger.info('Output requires review, routing to review queue', {
+          executionId: execution.id,
+          nodeId: node.id,
+          validationFailed,
+          confidenceLow,
+        });
+
+        // Create review task directly via ReviewService
+        const reviewTask = await this.reviewService.createReviewTask({
+          executionId: execution.id,
+          workflowId: execution.workflowId,
+          priority: ReviewPriority.MEDIUM,
+          sourceData: nodeResult.input,
+          extractedData: nodeResult.output,
+          confidenceScores: confidenceCheckResult?.scores || {},
+          validationErrors: validationResult.errors || [],
+        });
+
+        // Update execution status to indicate it's waiting for review
+        await prisma.execution.update({
+          where: { id: execution.id },
+          data: {
+            status: ExecutionStatus.PENDING,
+            requiresReview: true,
+            validationResult: validationResult as any,
+            confidenceScores: confidenceCheckResult?.scores as any,
+          },
+        });
+
+        // Wait for review to complete
+        await this.waitForReview(reviewTask.id, execution.id);
+
+        // After review is complete, get the approved data
+        const approvedData = await this.getApprovedData(reviewTask.id);
+        
+        // Update node output with approved data
+        nodeResult.output = approvedData;
+        workflowOutput[node.id] = approvedData;
+
+        logger.info('Review completed, resuming execution', {
+          executionId: execution.id,
+          reviewTaskId: reviewTask.id,
+        });
+      }
+    } catch (error: any) {
+      logger.error('Error during validation and review routing', {
+        executionId: execution.id,
+        nodeId: node.id,
+        error: error.message,
+      });
+      // Don't fail the execution, just log the error
+      // The workflow will continue without validation
+    }
+  }
+
+  /**
+   * Wait for review to complete by polling the review task status
+   * This pauses execution until the review is approved or rejected
+   */
+  private async waitForReview(reviewTaskId: string, executionId: string): Promise<void> {
+    const pollInterval = 5000; // 5 seconds
+    const maxWaitTime = 24 * 60 * 60 * 1000; // 24 hours
+    const startTime = Date.now();
+
+    logger.info('Waiting for review to complete', {
+      reviewTaskId,
+      executionId,
+    });
+
+    while (true) {
+      // Check if we've exceeded max wait time
+      if (Date.now() - startTime > maxWaitTime) {
+        throw new Error('Review timeout: exceeded maximum wait time of 24 hours');
+      }
+
+      try {
+        // Poll review task status directly from database
+        const reviewTask = await prisma.reviewTask.findUnique({
+          where: { id: reviewTaskId },
+        });
+
+        if (!reviewTask) {
+          throw new Error(`Review task ${reviewTaskId} not found`);
+        }
+
+        if (reviewTask.status === 'approved') {
+          logger.info('Review approved', { reviewTaskId, executionId });
+          return;
+        }
+
+        if (reviewTask.status === 'rejected') {
+          logger.info('Review rejected', { reviewTaskId, executionId });
+          throw new Error(`Review rejected: ${reviewTask.reviewNotes || 'No reason provided'}`);
+        }
+
+        // If still pending or in progress, wait and poll again
+        await new Promise(resolve => setTimeout(resolve, pollInterval));
+      } catch (error: any) {
+        if (error.message.startsWith('Review rejected') || error.message.startsWith('Review task')) {
+          throw error;
+        }
+        logger.error('Error polling review task', {
+          reviewTaskId,
+          error: error.message,
+        });
+        // Continue polling even if there's an error
+        await new Promise(resolve => setTimeout(resolve, pollInterval));
+      }
+    }
+  }
+
+  /**
+   * Get approved data from review task
+   */
+  private async getApprovedData(reviewTaskId: string): Promise<any> {
+    try {
+      const reviewTask = await prisma.reviewTask.findUnique({
+        where: { id: reviewTaskId },
+      });
+
+      if (!reviewTask) {
+        throw new Error(`Review task ${reviewTaskId} not found`);
+      }
+
+      // If data was edited during review, use edited data
+      // Otherwise use the original extracted data
+      return reviewTask.editedData || reviewTask.extractedData;
+    } catch (error: any) {
+      logger.error('Failed to get approved data', { error: error.message });
+      throw new Error('Failed to get approved data from review task');
+    }
   }
 }

@@ -9,6 +9,8 @@ import { WorkflowEditor } from './pages/WorkflowEditor';
 import { Agents } from './pages/Agents';
 import { AgentBuilder } from './pages/AgentBuilder';
 import { Chat } from './pages/Chat';
+import { ReviewQueue } from './pages/ReviewQueue';
+import { ReviewTaskDetail } from './pages/ReviewTaskDetail';
 import { useAuthStore } from './store/auth.store';
 import { authService } from './services/auth.service';
 
@@ -48,6 +50,9 @@ function Layout({ children }: { children: React.ReactNode }) {
                 </a>
                 <a href="/executions" className="text-gray-700 hover:text-gray-900 px-3 py-2">
                   Executions
+                </a>
+                <a href="/reviews" className="text-gray-700 hover:text-gray-900 px-3 py-2">
+                  Reviews
                 </a>
               </div>
             </div>
@@ -141,6 +146,24 @@ function App() {
             element={
               <PrivateRoute>
                 <Chat />
+              </PrivateRoute>
+            }
+          />
+          <Route
+            path="/reviews"
+            element={
+              <PrivateRoute>
+                <Layout>
+                  <ReviewQueue />
+                </Layout>
+              </PrivateRoute>
+            }
+          />
+          <Route
+            path="/reviews/:id"
+            element={
+              <PrivateRoute>
+                <ReviewTaskDetail />
               </PrivateRoute>
             }
           />

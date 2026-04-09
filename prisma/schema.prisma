@@ -44,6 +44,9 @@ model Workspace {
   workflows   Workflow[]
   credentials Credential[]
   agents      Agent[]
+  schemas     Schema[]
+  templates   Template[]
+  connectors  Connector[]
 
   @@index([slug])
 }
@@ -63,47 +66,63 @@ model RefreshToken {
 
 // Workflows
 model Workflow {
-  id          String   @id @default(uuid())
-  name        String
-  description String?
-  version     String   @default("1.0.0")
-  status      String   @default("draft") // draft, active, inactive, archived
-  nodes       Json     // Array of WorkflowNode
-  edges       Json     // Array of WorkflowEdge
-  triggers    Json     @default("[]") // Array of trigger types
-  settings    Json     @default("{}")
-  createdBy   String
-  workspaceId String
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  id                String   @id @default(uuid())
+  name              String
+  description       String?
+  version           String   @default("1.0.0")
+  status            String   @default("draft") // draft, active, inactive, archived
+  nodes             Json     // Array of WorkflowNode
+  edges             Json     // Array of WorkflowEdge
+  triggers          Json     @default("[]") // Array of trigger types
+  settings          Json     @default("{}")
+  createdBy         String
+  workspaceId       String
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  
+  // New fields for platform evolution
+  schemaId          String?
+  sourceConnectorId String?
+  destConnectorId   String?
+  workflowType      String   @default("advanced") // simple, advanced
 
-  creator    User        @relation(fields: [createdBy], references: [id])
-  workspace  Workspace   @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  executions Execution[]
+  creator       User         @relation(fields: [createdBy], references: [id])
+  workspace     Workspace    @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  executions    Execution[]
+  schema        Schema?      @relation(fields: [schemaId], references: [id])
+  reviewTasks   ReviewTask[]
 
   @@index([createdBy])
   @@index([workspaceId])
   @@index([status])
+  @@index([schemaId])
+  @@index([workflowType])
 }
 
 // Executions
 model Execution {
-  id             String   @id @default(uuid())
-  workflowId     String
-  status         String   @default("pending") // pending, running, success, failed, cancelled, timeout
-  startedAt      DateTime @default(now())
-  completedAt    DateTime?
-  triggeredBy    String
-  triggerType    String   @default("manual")
-  input          Json     @default("{}")
-  output         Json?
-  error          String?
-  nodeExecutions Json     @default("[]") // Array of NodeExecutionResult
-  metadata       Json     @default("{}")
-  duration       Int?     // milliseconds
+  id               String   @id @default(uuid())
+  workflowId       String
+  status           String   @default("pending") // pending, running, success, failed, cancelled, timeout
+  startedAt        DateTime @default(now())
+  completedAt      DateTime?
+  triggeredBy      String
+  triggerType      String   @default("manual")
+  input            Json     @default("{}")
+  output           Json?
+  error            String?
+  nodeExecutions   Json     @default("[]") // Array of NodeExecutionResult
+  metadata         Json     @default("{}")
+  duration         Int?     // milliseconds
+  
+  // New fields for platform evolution
+  confidenceScores Json?
+  validationResult Json?
+  requiresReview   Boolean  @default(false)
 
-  workflow Workflow @relation(fields: [workflowId], references: [id], onDelete: Cascade)
-  user     User     @relation(fields: [triggeredBy], references: [id])
+  workflow    Workflow     @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+  user        User         @relation(fields: [triggeredBy], references: [id])
+  reviewTasks ReviewTask[]
 
   @@index([workflowId])
   @@index([triggeredBy])
@@ -125,8 +144,9 @@ model Credential {
   updatedAt     DateTime @updatedAt
   lastUsed      DateTime?
 
-  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user       User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace  Workspace   @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  connectors Connector[]
 
   @@index([userId])
   @@index([workspaceId])
@@ -176,22 +196,32 @@ model File {
 
 // AI Agents
 model Agent {
-  id           String   @id @default(uuid())
-  name         String
-  description  String?
-  systemPrompt String   @db.Text
-  model        String   @default("claude-3-sonnet-20240229")
-  temperature  Float    @default(0.7)
-  workspaceId  String
-  createdBy    String
-  isActive     Boolean  @default(true)
-  settings     Json     @default("{}")
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  id                 String   @id @default(uuid())
+  name               String
+  description        String?
+  systemPrompt       String   @db.Text
+  model              String   @default("claude-3-sonnet-20240229")
+  temperature        Float    @default(0.7)
+  workspaceId        String
+  createdBy          String
+  isActive           Boolean  @default(true)
+  settings           Json     @default("{}")
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+  
+  // New fields for platform evolution
+  type               String   @default("ai-extraction") // ai-extraction, rule-based, hybrid
+  businessCategory   String?
+  tags               Json     @default("[]")
+  rulesConfig        Json?
+  executionCount     Int      @default(0)
+  successRate        Float    @default(0)
+  avgProcessingTime  Int?     // milliseconds
 
   workspace     Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   documents     AgentDocument[]
   conversations Conversation[]
+  versions      AgentVersion[]
 
   @@index([workspaceId])
   @@index([createdBy])
@@ -240,4 +270,124 @@ model Message {
 
   @@index([conversationId])
   @@index([createdAt])
+}
+
+// Schema Definitions for Output Validation
+model Schema {
+  id                        String   @id @default(uuid())
+  name                      String
+  description               String?
+  version                   String   @default("1.0.0")
+  workspaceId               String
+  fields                    Json     // Array of SchemaField
+  globalConfidenceThreshold Int?     // 0-100
+  createdBy                 String
+  createdAt                 DateTime @default(now())
+  updatedAt                 DateTime @updatedAt
+
+  workspace Workspace  @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  workflows Workflow[]
+
+  @@index([workspaceId])
+  @@index([createdBy])
+}
+
+// Review Queue for Human-in-the-Loop
+model ReviewTask {
+  id               String    @id @default(uuid())
+  executionId      String
+  workflowId       String
+  status           String    @default("pending") // pending, in_progress, approved, rejected, escalated
+  priority         String    @default("medium") // low, medium, high, urgent
+  assignedTo       String?
+  createdAt        DateTime  @default(now())
+  reviewedAt       DateTime?
+  reviewedBy       String?
+  sourceData       Json
+  extractedData    Json
+  confidenceScores Json
+  validationErrors Json      @default("[]")
+  reviewAction     String?   // approve, reject, edit_and_approve
+  editedData       Json?
+  reviewNotes      String?
+  escalatedAt      DateTime?
+  escalationReason String?
+
+  execution Execution @relation(fields: [executionId], references: [id], onDelete: Cascade)
+  workflow  Workflow  @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+
+  @@index([executionId])
+  @@index([workflowId])
+  @@index([status])
+  @@index([assignedTo])
+  @@index([createdAt])
+}
+
+// Templates and Marketplace
+model Template {
+  id                 String   @id @default(uuid())
+  name               String
+  description        String
+  category           String   // document-processing, reminders, intake, spreadsheet, exception-review, custom
+  industry           String?
+  workflowDefinition Json
+  schemaDefinition   Json?
+  agentDefinitions   Json?
+  author             String
+  version            String   @default("1.0.0")
+  tags               Json     @default("[]")
+  icon               String?
+  screenshots        Json     @default("[]")
+  isPublic           Boolean  @default(false)
+  popularity         Int      @default(0)
+  rating             Float    @default(0)
+  installCount       Int      @default(0)
+  workspaceId        String?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  workspace Workspace? @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([category])
+  @@index([industry])
+  @@index([isPublic])
+  @@index([popularity])
+}
+
+// Connector Abstraction for Sources and Destinations
+model Connector {
+  id           String   @id @default(uuid())
+  type         String   // file-upload, email-imap, database-insert, api-post, etc.
+  category     String   // source, destination
+  name         String
+  description  String?
+  icon         String?
+  config       Json
+  credentialId String?
+  workspaceId  String
+  createdBy    String
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  workspace  Workspace   @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  credential Credential? @relation(fields: [credentialId], references: [id])
+
+  @@index([workspaceId])
+  @@index([type])
+  @@index([category])
+}
+
+// Agent Versioning
+model AgentVersion {
+  id        String   @id @default(uuid())
+  agentId   String
+  version   String
+  config    Json     // Snapshot of agent configuration
+  createdBy String
+  createdAt DateTime @default(now())
+
+  agent Agent @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@index([agentId])
+  @@index([version])
 }

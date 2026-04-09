@@ -77,3 +77,6 @@ exports/
 backups/
 
 /generated/prisma
+
+# Kiro specs (local development only)
+.kiro/

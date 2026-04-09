@@ -13,6 +13,8 @@ import executionRouter from './modules/executions/execution.controller';
 import credentialRouter from './modules/credentials/credential.controller';
 import agentRouter from './modules/agents/agent.controller';
 import fileRouter from './modules/files/file.controller';
+import schemaRouter from './modules/schemas/schema.controller';
+import reviewRouter from './modules/reviews/review.controller';
 
 export function createApp(): Application {
   const app = express();
@@ -31,11 +33,12 @@ export function createApp(): Application {
   // Compression
   app.use(compression());
 
-  // Rate limiting
+  // Rate limiting - relaxed for development
   const limiter = rateLimit({
     windowMs: 15 * 60 * 1000, // 15 minutes
-    max: 100, // limit each IP to 100 requests per windowMs
+    max: 1000, // limit each IP to 1000 requests per windowMs (increased for dev)
     message: 'Too many requests from this IP',
+    skip: (req) => process.env.NODE_ENV === 'development', // Skip rate limiting in development
   });
   app.use('/api', limiter);
 
@@ -55,6 +58,8 @@ export function createApp(): Application {
   app.use('/api/credentials', credentialRouter);
   app.use('/api/agents', agentRouter);
   app.use('/api/files', fileRouter);
+  app.use('/api/schemas', schemaRouter);
+  app.use('/api/reviews', reviewRouter);
 
   // 404 handler
   app.use((req, res) => {
